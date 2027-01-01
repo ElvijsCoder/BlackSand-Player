@@ -28,6 +28,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.animation.core.Animatable
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -93,12 +99,26 @@ private fun NowPlayingDeck(vm: PlayerViewModel, onClose: () -> Unit, onQueue: ()
     val ui by vm.ui.collectAsState()
     BackHandler(onBack = onClose)
 
+    val scope = rememberCoroutineScope()
+    val close by rememberUpdatedState(onClose)
+    val pull = remember { Animatable(0f) } // swipe down to close
+    val swipe = remember { Animatable(0f) } // swipe the cassette to change track
+
     Column(
         Modifier
+            .offset { IntOffset(0, pull.value.roundToInt()) }
             .fillMaxSize()
             .background(Sand.Black)
             // Swallow taps on empty space so they don't fall through to the library underneath.
             .pointerInput(Unit) { detectTapGestures { } }
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragEnd = {
+                        if (pull.value > 120.dp.toPx()) close() else scope.launch { pull.animateTo(0f) }
+                    },
+                    onDragCancel = { scope.launch { pull.animateTo(0f) } },
+                ) { _, dy -> scope.launch { pull.snapTo((pull.value + dy).coerceAtLeast(0f)) } }
+            }
             .grain()
             .systemBarsPadding()
             .padding(20.dp),
@@ -131,6 +151,18 @@ private fun NowPlayingDeck(vm: PlayerViewModel, onClose: () -> Unit, onQueue: ()
         // A new song swaps in a new cassette: forward slides left, back slides right.
         val reduce = LocalReduceMotion.current
         AnimatedContent(
+            modifier = Modifier
+                .graphicsLayer { translationX = swipe.value }
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            val limit = 80.dp.toPx()
+                            if (swipe.value < -limit) vm.next() else if (swipe.value > limit) vm.previousTrack()
+                            scope.launch { swipe.animateTo(0f) }
+                        },
+                        onDragCancel = { scope.launch { swipe.animateTo(0f) } },
+                    ) { _, dx -> scope.launch { swipe.snapTo(swipe.value + dx) } }
+                },
             targetState = ui,
             contentKey = { it.currentMediaId },
             transitionSpec = {
@@ -204,7 +236,7 @@ private fun NowPlayingDeck(vm: PlayerViewModel, onClose: () -> Unit, onQueue: ()
             Text(" / ${formatTime(ui.durationMs)}", color = Sand.Dim, fontSize = 13.sp)
         }
 
-        TideSeekBar(ui.progress, onSeek = vm::seekTo)
+        TideSeekBar(ui.progress, ui.isPlaying, onSeek = vm::seekTo)
 
         Row(
             Modifier
@@ -566,10 +598,10 @@ internal fun DrawScope.hub(c: Offset, angle: Float, h: Float) {
 
 /** Progress as a tide line: white foam creeping along the black. Tap or drag to seek. */
 @Composable
-private fun TideSeekBar(progress: Float, onSeek: (Float) -> Unit) {
+private fun TideSeekBar(progress: Float, playing: Boolean, onSeek: (Float) -> Unit) {
     var dragFrac by remember { mutableStateOf<Float?>(null) }
     val shown = dragFrac ?: progress
-    val wobble = if (LocalReduceMotion.current) 0.5f else {
+    val wobble = if (LocalReduceMotion.current || !playing) 0.5f else {
         val w by rememberInfiniteTransition(label = "foam").animateFloat(
             0f, 1f, infiniteRepeatable(tween(1600, easing = LinearEasing), RepeatMode.Reverse), label = "wobble",
         )

@@ -6,6 +6,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.util.Size
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -78,6 +85,10 @@ private fun foldersOf(songs: List<Song>) = songs.groupBy { it.folder }.map { (fo
     val name = folder.trimEnd('/').substringAfterLast('/').ifBlank { "Internal storage" }
     Group("f:$folder", name, "$folder · ${list.size} TRACKS", list.sortedBy { it.title.lowercase() })
 }.sortedBy { it.subtitle.lowercase() }
+
+private data class Page(val tab: Tab, val openKey: String?, val searching: Boolean) {
+    val depth get() = if (openKey != null) 100 else if (searching) 50 else tab.ordinal
+}
 
 @Composable
 fun LibraryScreen(vm: PlayerViewModel, onOpenPlayer: () -> Unit, onOpenSettings: () -> Unit) {
@@ -199,7 +210,24 @@ fun LibraryScreen(vm: PlayerViewModel, onOpenPlayer: () -> Unit, onOpenSettings:
             Spacer(Modifier.height(8.dp))
         }
 
-        Box(Modifier.weight(1f)) {
+        // Pages slide like a J-card: deeper (or further right) comes in from the right.
+        val reduce = LocalReduceMotion.current
+        AnimatedContent(
+            targetState = Page(tab, open?.key, searching),
+            modifier = Modifier.weight(1f),
+            transitionSpec = {
+                val dir = if (targetState.depth >= initialState.depth) 1 else -1
+                if (reduce) fadeIn(tween(150)).togetherWith(fadeOut(tween(150)))
+                else (slideInHorizontally(tween(260)) { it / 5 * dir } + fadeIn(tween(260)))
+                    .togetherWith(slideOutHorizontally(tween(260)) { -it / 5 * dir } + fadeOut(tween(120)))
+            },
+            label = "page",
+        ) { page ->
+            // Draw from [page], not the live state, so the outgoing page keeps its own content.
+            val tab = page.tab
+            val searching = page.searching
+            val open = (albums + artists + folders + playlistGroups).firstOrNull { it.key == page.openKey }
+            val tape = open?.let { g -> g.tapeMinutes?.let { m -> sidesOf(g.songs, m) ?: (g.songs to emptyList()) } }
             val onMore: (Song) -> Unit = { menuFor = it }
             when {
                 open != null && tape != null -> MixtapeList(tape.first, tape.second, open.tapeMinutes ?: 60, ui, onMore) {

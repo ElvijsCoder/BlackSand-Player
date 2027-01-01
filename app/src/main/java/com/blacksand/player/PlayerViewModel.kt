@@ -453,6 +453,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         controller?.seekToPrevious()
     }
 
+    /** A swipe always means the previous song, never "restart this one". */
+    fun previousTrack() {
+        pendingDirection = -1
+        controller?.seekToPreviousMediaItem()
+    }
+
     fun seekTo(fraction: Float) {
         val c = controller ?: return
         if (c.duration > 0) c.seekTo((fraction * c.duration).toLong())
@@ -491,16 +497,25 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val meta = p.mediaMetadata
         val id = p.currentMediaItem?.mediaId
         // Embedded cover art arrives with the metadata; decode only when it changes.
-        // ponytail: decoded on the main thread; move to a coroutine if covers are huge.
         val dots = _settings.value.dotArt
         val key = "$id:${meta.artworkData?.size}:$dots"
         if (key != artKey) {
             artKey = key
-            art = meta.artworkData?.let { bytes ->
-                val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-                    ?.let { if (dots) DotArt.render(it, cells = 22, sizePx = 264) else it }
-                    ?.asImageBitmap()
+            art = null
+            meta.artworkData?.let { bytes ->
+                // Off the main thread, so the cassette swap doesn't stutter.
+                viewModelScope.launch {
+                    val decoded = withContext(Dispatchers.Default) {
+                        val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                            ?.let { if (dots) DotArt.render(it, cells = 22, sizePx = 264) else it }
+                            ?.asImageBitmap()
+                    }
+                    if (key == artKey) {
+                        art = decoded
+                        _ui.update { it.copy(artwork = decoded) }
+                    }
+                }
             }
         }
         _ui.value = PlayerUiState(

@@ -55,6 +55,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import kotlin.math.pow
 
@@ -494,8 +495,20 @@ class PlaybackService : MediaSessionService() {
         val key = "${player.currentMediaItem?.mediaId}:${meta.artworkData?.size}:$dots"
         if (key != widgetArtKey) {
             widgetArtKey = key
-            widgetArt = meta.artworkData?.let { bytes ->
-                greyThumb(bytes)?.let { if (dots) DotArt.render(it, cells = 16, sizePx = 160) else it }
+            val bytes = meta.artworkData
+            if (bytes == null) widgetArt = null
+            else if (!stopped) {
+                // Decode off the main thread, then push again with the new cover.
+                scope.launch {
+                    val decoded = withContext(Dispatchers.Default) {
+                        greyThumb(bytes)?.let { if (dots) DotArt.render(it, cells = 16, sizePx = 160) else it }
+                    }
+                    if (key == widgetArtKey) {
+                        widgetArt = decoded
+                        pushWidget()
+                    }
+                }
+                return
             }
         }
         val sideB = prefs.getInt(KEY_TAPE_SIDE_B, -1)

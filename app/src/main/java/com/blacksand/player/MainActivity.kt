@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import com.blacksand.player.ui.*
 
 class MainActivity : ComponentActivity() {
@@ -40,9 +41,24 @@ class MainActivity : ComponentActivity() {
     /** Bumped each time the app comes back from the background: AppRoot returns to the library. */
     private val returns = mutableIntStateOf(0)
 
+    // True while our own file picker is up, so coming back from it doesn't jump to the player.
+    private var picking = false
+
+    @Deprecated("Deprecated in Java")
+    override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+        picking = true
+        @Suppress("DEPRECATION")
+        super.startActivityForResult(intent, requestCode, options)
+    }
+
     override fun onRestart() {
         super.onRestart()
-        returns.intValue++
+        if (!picking) returns.intValue++
+    }
+
+    override fun onResume() {
+        super.onResume()
+        picking = false
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -88,9 +104,22 @@ private fun AppRoot(vm: PlayerViewModel, returns: Int) {
     LaunchedEffect(Unit) { if (loading) { delay(1100); loading = false } }
     val enter = if (reduce) fadeIn() else slideInVertically { it } + fadeIn()
     val exit = if (reduce) fadeOut() else slideOutVertically { it } + fadeOut()
-    // Opening the app (launcher or widget) always starts on the library; the player is one tap away.
-    // Shortcuts still open the player: they emit openPlayer once playback is ready, after this.
-    LaunchedEffect(returns) { if (returns > 0) { showPlayer = false; showSettings = false } }
+    // Opening the app (launcher or widget) goes straight to the deck once a song is loaded;
+    // with nothing to resume it stays on the library.
+    var opened by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(granted) {
+        if (granted && !opened) {
+            vm.ui.first { it.currentMediaId != null }
+            showPlayer = true
+            opened = true
+        }
+    }
+    LaunchedEffect(returns) {
+        if (returns > 0) {
+            showSettings = false
+            if (vm.ui.value.currentMediaId != null) showPlayer = true
+        }
+    }
     LaunchedEffect(vm) { vm.openPlayer.collect { showSettings = false; showPlayer = true } }
 
     Box(Modifier.fillMaxSize().background(Sand.Black)) {
